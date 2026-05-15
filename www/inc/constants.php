@@ -246,6 +246,7 @@ const AO_TRXSEND = 'trxsend';
 const PI_HDMI1 = 'Pi HDMI 1';
 const PI_HDMI2 = 'Pi HDMI 2';
 const PI_HEADPHONE = 'Pi Headphone jack';
+const GENERIC_HDMI = 'HDMI';
 
 // Audio drivers (Pi integrated audio)
 const PI_VC4_KMS_V3D = 'vc4-kms-v3d';

@@ -185,7 +185,14 @@ if ($cfgSSID === true) {
 $_eth0method .= "<option value=\"dhcp\" "   . ($cfgNetwork[0]['method'] == 'dhcp' ? 'selected' : '') . " >DHCP</option>\n";
 $_eth0method .= "<option value=\"static\" " . ($cfgNetwork[0]['method'] == 'static' ? 'selected' : '') . " >STATIC</option>\n";
 // Display IP address or message
-$ipAddr = sysCmd("ip addr list eth0 |grep \"inet \" |cut -d' ' -f6|cut -d/ -f1");
+$ethIface = trim(sysCmdStr("ip -o -4 addr show | awk '{print \$2}' | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)\$' | head -n1"));
+if ($ethIface === '') {
+	$ethIface = trim(sysCmdStr("ip -o link show up | awk -F': ' '{print \$2}' | cut -d'@' -f1 | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)\$' | head -n1"));
+}
+if ($ethIface === '') {
+	$ethIface = trim(sysCmdStr("ip -o link show | awk -F': ' '{print \$2}' | cut -d'@' -f1 | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)\$' | head -n1"));
+}
+$ipAddr = empty($ethIface) ? array() : sysCmd("ip addr list " . escapeshellarg($ethIface) . " |grep \"inet \" |cut -d' ' -f6|cut -d/ -f1");
 $_eth0currentip = empty($ipAddr[0]) ? 'Not in use' : $ipAddr[0];
 // Static IP
 $_eth0ipaddr = $cfgNetwork[0]['ipaddr'];
@@ -346,4 +353,4 @@ storeBackLink($section, $tpl);
 
 include('header.php');
 eval("echoTemplate(\"" . getTemplate("templates/$tpl") . "\");");
-include('footer.php');
+include('footer.min.php');

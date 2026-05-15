@@ -112,19 +112,23 @@ if ($userId != NO_USERID_DEFINED) {
 		workerLog($logMsg);
 	}
 
-	// CRITICAL: Check boot config.txt
-	$status = chkBootConfigTxt();
-	if ($status == 'Required headers present') {
-		workerLog('worker: Boot config:   ok');
-	} else if ($status == 'Required header missing') {
-		sysCmd('cp /usr/share/moode-player/boot/firmware/config.txt /boot/firmware/');
-		workerLog('worker: CRITICAL ERROR: Boot config is missing required headers');
-		workerLog('worker: WARNING: Default boot config restored');
-		workerLog('worker: WARNING: Restart required');
-	} else if ($status == 'Main header missing') {
-		// First boot import
-		sysCmd('cp -f /usr/share/moode-player/boot/firmware/config.txt /boot/firmware/');
-		sysCmd('reboot');
+	if (supportsPiBootConfig()) {
+		// CRITICAL: Check boot config.txt
+		$status = chkBootConfigTxt();
+		if ($status == 'Required headers present') {
+			workerLog('worker: Boot config:   ok');
+		} else if ($status == 'Required header missing') {
+			sysCmd('cp /usr/share/moode-player/boot/firmware/config.txt /boot/firmware/');
+			workerLog('worker: CRITICAL ERROR: Boot config is missing required headers');
+			workerLog('worker: WARNING: Default boot config restored');
+			workerLog('worker: WARNING: Restart required');
+		} else if ($status == 'Main header missing') {
+			// First boot import
+			sysCmd('cp -f /usr/share/moode-player/boot/firmware/config.txt /boot/firmware/');
+			sysCmd('reboot');
+		}
+	} else {
+		workerLog('worker: Boot config:   skipped (non-Raspberry Pi platform)');
 	}
 }
 
@@ -692,11 +696,12 @@ for ($i = 0; $i < $maxLoops; $i++) {
 
 // Configure audio device
 if ($actualCardNum == ALSA_EMPTY_CARD) {
-	workerLog('worker: ALSA card:     is empty, reconfigure to HDMI 1');
-	$hdmi1CardNum = getAlsaCardNumForDevice(PI_HDMI1);
-	$devCache = checkOutputDeviceCache(PI_HDMI1, $hdmi1CardNum);
+	$defaultDevice = getDefaultAudioDeviceName();
+	workerLog('worker: ALSA card:     is empty, reconfigure to ' . $defaultDevice);
+	$hdmi1CardNum = getAlsaCardNumForDevice($defaultDevice);
+	$devCache = checkOutputDeviceCache($defaultDevice, $hdmi1CardNum);
 	// Update configuration
-	phpSession('write', 'adevname', PI_HDMI1);
+	phpSession('write', 'adevname', $defaultDevice);
 	phpSession('write', 'cardnum', $hdmi1CardNum);
 	sqlUpdate('cfg_mpd', $dbh, 'device', $hdmi1CardNum);
 	phpSession('write', 'alsa_output_mode', 'iec958');
@@ -788,6 +793,8 @@ if ($_SESSION['audioout'] == 'Local') {
 }
 // Pi integrated audio driver
 if (!isset($_SESSION['pi_audio_driver'])) {
+	$_SESSION['pi_audio_driver'] = PI_VC4_KMS_V3D;
+} else if (!isRaspberryPi()) {
 	$_SESSION['pi_audio_driver'] = PI_VC4_KMS_V3D;
 }
 workerLog('worker: Integ audio:   ' . $_SESSION['pi_audio_driver']);
@@ -1358,23 +1365,31 @@ workerLog('worker: --');
 //----------------------------------------------------------------------------//
 
 // Attached display
-// Set symlink chromium -> chromium-browser v126
-sysCmd('ln -s /usr/bin/chromium-browser /usr/local/bin/chromium');
+// Set symlink chromium -> chromium-browser when needed
+if (!file_exists('/usr/local/bin/chromium') && file_exists('/usr/bin/chromium-browser')) {
+	sysCmd('ln -s /usr/bin/chromium-browser /usr/local/bin/chromium');
+}
 // Reapply service file and xinitrc user settings
 // - UserID
-sysCmd("sed -i '/User=/c \User=" . $_SESSION['user_id'] . "' /lib/systemd/system/localdisplay.service");
+if (file_exists('/lib/systemd/system/localdisplay.service')) {
+	sysCmd("sed -i '/User=/c \User=" . $_SESSION['user_id'] . "' /lib/systemd/system/localdisplay.service");
+}
 // - Cursor
 if (!isset($_SESSION['scn_cursor'])) {
 	$_SESSION['scn_cursor'] = '0'; // Off
 }
 $param = $_SESSION['scn_cursor'] == '0' ? ' -- -nocursor' : '';
-sysCmd('sed -i "/ExecStart=/c\ExecStart=/usr/bin/xinit' . $param . '" /lib/systemd/system/localdisplay.service');
+if (file_exists('/lib/systemd/system/localdisplay.service')) {
+	sysCmd('sed -i "/ExecStart=/c\ExecStart=/usr/bin/xinit' . $param . '" /lib/systemd/system/localdisplay.service');
+}
 // - Host address
 if (0 === preg_match('/^((?!:\d+).)*$/', $_SESSION['local_display_url'])) {
 	phpSession('write', 'local_display_url', DEFAULT_WEBUI_DISPLAY_URL);
 	workerLog('worker: WARNING:          Invalid Target URL: Reset to default');
 }
-sysCmd("sed -i 's|--app.*|--app=\"" . $_SESSION['local_display_url'] . "\" \\\\|' " . $_SESSION['home_dir'] . '/.xinitrc');
+if (file_exists($_SESSION['home_dir'] . '/.xinitrc')) {
+	sysCmd("sed -i 's|--app.*|--app=\"" . $_SESSION['local_display_url'] . "\" \\\\|' " . $_SESSION['home_dir'] . '/.xinitrc');
+}
 // - Screen blank interval
 if (!isset($_SESSION['scn_blank'])) {
 	$_SESSION['scn_blank'] = '600'; // 10 mins
@@ -1385,7 +1400,9 @@ if (!isset($_SESSION['disable_gpu_chromium'])) {
 	$_SESSION['disable_gpu_chromium'] = 'off';
 }
 $value = $_SESSION['disable_gpu_chromium'] == 'on' ? ' --disable-gpu' : '';
-sysCmd("sed -i 's/--kiosk.*/--kiosk" . $value . "/' ". $_SESSION['home_dir'] . '/.xinitrc');
+if (file_exists($_SESSION['home_dir'] . '/.xinitrc')) {
+	sysCmd("sed -i 's/--kiosk.*/--kiosk" . $value . "/' ". $_SESSION['home_dir'] . '/.xinitrc');
+}
 // - DSI screen type (Pi Touch/Touch2)
 if (!isset($_SESSION['dsi_scn_type'])) {
 	$_SESSION['dsi_scn_type'] = 'none';
@@ -1394,7 +1411,9 @@ if (!isset($_SESSION['dsi_scn_type'])) {
 if (!isset($_SESSION['dsi_scn_brightness'])) {
 	$_SESSION['dsi_scn_brightness'] = '255';
 }
-updDSIScnBrightness($_SESSION['dsi_scn_type'], $_SESSION['dsi_scn_brightness']);
+if (supportsPiBootConfig()) {
+	updDSIScnBrightness($_SESSION['dsi_scn_type'], $_SESSION['dsi_scn_brightness']);
+}
 sysCmd('systemctl daemon-reload');
 
 // Create Peppy FIFO pipes
@@ -1415,28 +1434,40 @@ if (file_exists($cfgDir)) {
 	$cfgStatus = 'directory ' . $cfgDir . ' does not exist';
 }
 if ($_SESSION['local_display'] == '1' || $_SESSION['peppy_display'] == '1') {
-	if ($_SESSION['peppy_display'] == '1') {
+	if ($_SESSION['peppy_display'] == '1' && hasPeppySupport()) {
 		$_SESSION['enable_peppyalsa'] = '1';
+	} else if (!hasPeppySupport()) {
+		$_SESSION['peppy_display'] = '0';
+		$_SESSION['enable_peppyalsa'] = '0';
 	}
-	startLocalDisplay();
+	if (hasLocalDisplaySupport()) {
+		startLocalDisplay();
+	}
 }
 
 // WebUI display
 workerLog('worker: WebUI display:    ' . ($_SESSION['local_display'] == '1' ? 'on' : 'off'));
 workerLog('worker: Target url:       ' . $_SESSION['local_display_url']);
-workerLog('worker: Chromium ver:     ' . sysCmd('moodeutl --chromiumrel')[0]);
+workerLog('worker: Chromium ver:     ' . (hasLocalDisplaySupport() ? sysCmd('moodeutl --chromiumrel')[0] : 'not installed'));
 workerLog('worker: Chromium cfg:     ' . $cfgStatus);
 workerLog('worker: Disable GPU:      ' . $_SESSION['disable_gpu_chromium']);
 workerLog('worker: --');
 // Peppy display
 workerLog('worker: Peppy display:    ' . ($_SESSION['peppy_display'] == '1' ? 'on' : 'off'));
 workerLog('worker: Peppy disp type:  ' . $_SESSION['peppy_display_type']);
-$result = sysCmd('cat /etc/peppymeter/config.txt | grep "meter = \|meter.folder = " | cut -d"=" -f2');
-workerLog('worker: Meter(s):         ' . (empty(trim($result[0])) ? 'Not set' : trim($result[0])));
-workerLog('worker: Meter folder:     ' . trim($result[1]));
-$result = sysCmd('cat /etc/peppyspectrum/config.txt | grep "spectrum = \|spectrum.folder = " | cut -d"=" -f2');
-workerLog('worker: Spectrum(s):      ' . (empty(trim($result[0])) ? 'Not set' : trim($result[0])));
-workerLog('worker: Spectrum folder:  ' . trim($result[1]));
+if (hasPeppySupport()) {
+	$result = sysCmd('cat /etc/peppymeter/config.txt | grep "meter = \|meter.folder = " | cut -d"=" -f2');
+	workerLog('worker: Meter(s):         ' . (empty(trim($result[0])) ? 'Not set' : trim($result[0])));
+	workerLog('worker: Meter folder:     ' . trim($result[1]));
+	$result = sysCmd('cat /etc/peppyspectrum/config.txt | grep "spectrum = \|spectrum.folder = " | cut -d"=" -f2');
+	workerLog('worker: Spectrum(s):      ' . (empty(trim($result[0])) ? 'Not set' : trim($result[0])));
+	workerLog('worker: Spectrum folder:  ' . trim($result[1]));
+} else {
+	workerLog('worker: Meter(s):         disabled on this platform');
+	workerLog('worker: Meter folder:     n/a');
+	workerLog('worker: Spectrum(s):      disabled on this platform');
+	workerLog('worker: Spectrum folder:  n/a');
+}
 workerLog('worker: PeppyALSA driver: ' . ($_SESSION['enable_peppyalsa'] == '1' ? 'on' : 'off'));
 
 workerLog('worker: --');
@@ -1466,10 +1497,10 @@ if (!isset($_SESSION['hdmi_enable_4kp60'])) {
 }
 workerLog('worker: HDMI 4K 60Hz:     ' . $_SESSION['hdmi_enable_4kp60']);
 // DSI settings
-workerLog('worker: DSI scn type:     ' . $_SESSION['dsi_scn_type']);
-workerLog('worker: DSI port:         ' . $_SESSION['dsi_port']);
-workerLog('worker: DSI brightness:   ' . $_SESSION['dsi_scn_brightness']);
-workerLog('worker: DSI rotate:       ' . $_SESSION['dsi_scn_rotate']);
+workerLog('worker: DSI scn type:     ' . (supportsPiBootConfig() ? $_SESSION['dsi_scn_type'] : 'n/a'));
+workerLog('worker: DSI port:         ' . (supportsPiBootConfig() ? $_SESSION['dsi_port'] : 'n/a'));
+workerLog('worker: DSI brightness:   ' . (supportsPiBootConfig() ? $_SESSION['dsi_scn_brightness'] : 'n/a'));
+workerLog('worker: DSI rotate:       ' . (supportsPiBootConfig() ? $_SESSION['dsi_scn_rotate'] : 'n/a'));
 workerLog('worker: --');
 // Log Triggerhappy / USB volume knob on/off state
 if (!isset($_SESSION['usb_volknob'])) {
@@ -1480,9 +1511,13 @@ workerLog('worker: Triggerhappy:     ' . ($_SESSION['usb_volknob'] == '1' ? 'on'
 if (!isset($_SESSION['rotaryenc'])) {
 	$_SESSION['rotaryenc'] = '0';
 }
-sysCmd('sed -i "/ExecStart/c\ExecStart=' . '/var/www/daemon/rotenc.py ' . $_SESSION['rotenc_params'] . '"' . ' /lib/systemd/system/rotenc.service');
-if ($_SESSION['rotaryenc'] == '1') {
+if (file_exists('/lib/systemd/system/rotenc.service')) {
+	sysCmd('sed -i "/ExecStart/c\ExecStart=' . '/var/www/daemon/rotenc.py ' . $_SESSION['rotenc_params'] . '"' . ' /lib/systemd/system/rotenc.service');
+}
+if ($_SESSION['rotaryenc'] == '1' && hasGpioSupport()) {
 	sysCmd('systemctl start rotenc');
+} else if (!hasGpioSupport()) {
+	$_SESSION['rotaryenc'] = '0';
 }
 workerLog('worker: Rotary encoder:   ' . ($_SESSION['rotaryenc'] == '1' ? 'on' : 'off'));
 workerLog('worker: Encoder params:   ' . $_SESSION['rotenc_params']);
@@ -2705,7 +2740,13 @@ function getHdwrRev() {
 	$rev = $array[2];
 	$ram = $array[3];
 
-	if ($piModel == 'CM3+') {
+	if ($piModel == 'Generic' || $piModel == 'Unknown') {
+		if (isArmbian()) {
+			$hdwrRev = 'Armbian Generic x86';
+		} else {
+			$hdwrRev = 'Generic Linux';
+		}
+	} else if ($piModel == 'CM3+') {
 		$hdwrRev = 'Allo USBridge SIG [CM3+ Lite 1GB v1.0]';
 	} else {
 		$hdwrRev = 'Pi-' . $piModel . ' ' . $rev . ' ' . $ram;
@@ -3338,10 +3379,11 @@ function runQueuedJob() {
 				startMultiroomSender();
 			} else {
 				stopMultiroomSender();
-				// Reconfigure to Pi HDMI 1
-				$cardNum = getAlsaCardNumForDevice(PI_HDMI1);
+				// Reconfigure to the default local output device
+				$defaultDevice = getDefaultAudioDeviceName();
+				$cardNum = getAlsaCardNumForDevice($defaultDevice);
 				phpSession('write', 'cardnum', $cardNum);
-				phpSession('write', 'adevname', PI_HDMI1);
+				phpSession('write', 'adevname', $defaultDevice);
 				phpSession('write', 'amixname', 'none');
 				sqlUpdate('cfg_mpd', sqlConnect(), 'device', $cardNum);
 				changeMPDMixer('software');
@@ -3465,8 +3507,10 @@ function runQueuedJob() {
 			sysCmd('sh -c ' . "'" . 'echo "' . $_SESSION['w_queueargs'] . '" | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor' . "'");
 			break;
 		case 'pi_audio_driver':
-			$value = $_SESSION['w_queueargs'];
-			updBootConfigTxt('upd_pi_audio_driver', $value);
+			if (isRaspberryPi()) {
+				$value = $_SESSION['w_queueargs'];
+				updBootConfigTxt('upd_pi_audio_driver', $value);
+			}
 			break;
 		case 'pci_express':
 			$value = $_SESSION['w_queueargs'];

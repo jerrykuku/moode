@@ -146,8 +146,10 @@ function autoConfigSettings() {
 		}],
 		['requires' => ['pi_audio_driver'], 'handler' => function($values) {
 			$_SESSION['pi_audio_driver'] = $values['pi_audio_driver'];
-			$value = $values['pi_audio_driver'] == PI_VC4_KMS_V3D ? '' : '#';
-			updBootConfigTxt('upd_pi_audio_driver', $value);
+			if (isRaspberryPi()) {
+				$value = $values['pi_audio_driver'] == PI_VC4_KMS_V3D ? '' : '#';
+				updBootConfigTxt('upd_pi_audio_driver', $value);
+			}
 		}],
 		['requires' => ['pci_express'], 'handler' => function($values) {
 			$_SESSION['pci_express'] = $values['pci_express'];
@@ -724,12 +726,17 @@ function autoConfigSettings() {
 		['requires' => ['scn_cursor'], 'handler' => function($values) {
 			$_SESSION['scn_cursor'] = $values['scn_cursor'];
 			$param = $values['scn_cursor'] == '0' ? ' -- -nocursor' : '';
-			sysCmd('sed -i "/ExecStart=/c\ExecStart=/usr/bin/xinit' . $param . '" /lib/systemd/system/localdisplay.service');
+			if (file_exists('/lib/systemd/system/localdisplay.service')) {
+				sysCmd('sed -i "/ExecStart=/c\ExecStart=/usr/bin/xinit' . $param . '" /lib/systemd/system/localdisplay.service');
+			}
 		}],
 		['requires' => ['on_screen_kbd'], 'handler' => 'setSessVarOnly'],
 		'HDMI displays',
 		['requires' => ['hdmi_scn_orient'], 'handler' => function($values) {
 			phpSession('write', 'hdmi_scn_orient', $values['hdmi_scn_orient']);
+			if (!isRaspberryPi()) {
+				return;
+			}
 			sysCmd('sed -i /CalibrationMatrix/d /usr/share/X11/xorg.conf.d/40-libinput.conf');
 			if ($values['hdmi_scn_orient'] == 'portrait') {
 				sysCmd("sed -i 's/touchscreen catchall\"/touchscreen catchall\""
@@ -743,17 +750,24 @@ function autoConfigSettings() {
 		['requires' => ['hdmi_enable_4kp60'], 'handler' => function($values) {
 			$_SESSION['hdmi_enable_4kp60'] = $values['hdmi_enable_4kp60'];
 			$value = $values['hdmi_enable_4kp60'] == 'on' ? '1' : '0';
-			updBootConfigTxt('upd_hdmi_enable_4kp60', $value);
+			if (supportsPiBootConfig()) {
+				updBootConfigTxt('upd_hdmi_enable_4kp60', $value);
+			}
 		}],
 		'DSI displays',
 		['requires' => ['dsi_scn_type'], 'handler' => 'setSessVarSql'],
 		['requires' => ['dsi_port'], 'handler' => 'setSessVarSql'],
 		['requires' => ['dsi_scn_brightness'], 'handler' => function($values) {
 			$_SESSION['dsi_scn_brightness'] = $values['dsi_scn_brightness'];
-			updDSIScnBrightness($values['dsi_scn_type'], $values['dsi_scn_brightness']);
+			if (supportsPiBootConfig()) {
+				updDSIScnBrightness($values['dsi_scn_type'], $values['dsi_scn_brightness']);
+			}
 		}],
 		['requires' => ['dsi_scn_rotate'], 'handler' => function($values) {
 			phpSession('write', 'dsi_scn_rotate', $values['dsi_scn_rotate']);
+			if (!isRaspberryPi()) {
+				return;
+			}
 			// touch1 value: 0 landscape | 180 inverted
 			// touch2 value  0 portrait  | 90 | 180 | 270 landscape
 			$degree = $values['dsi_scn_rotate'];
@@ -783,7 +797,9 @@ function autoConfigSettings() {
 		['requires' => ['rotaryenc'], 'handler' => 'setSessVarOnly'],
 		['requires' => ['rotenc_params'], 'handler' => function($values) {
 			phpSession('write', 'rotenc_params', $values['rotenc_params']);
-			sysCmd('sed -i "/ExecStart/c\ExecStart=' . '/var/www/daemon/rotenc.py ' . $values['rotenc_params'] . '"' . ' /lib/systemd/system/rotenc.service');
+			if (file_exists('/lib/systemd/system/rotenc.service')) {
+				sysCmd('sed -i "/ExecStart/c\ExecStart=' . '/var/www/daemon/rotenc.py ' . $values['rotenc_params'] . '"' . ' /lib/systemd/system/rotenc.service');
+			}
 		}],
 		'GPIO Buttons',
 		['requires' => ['gpio_svc'], 'handler' => 'setSessVarOnly'],

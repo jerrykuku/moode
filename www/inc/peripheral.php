@@ -8,14 +8,21 @@ require_once __DIR__ . '/common.php';
 
 // Local display
 function startLocalDisplay() {
-	sysCmd('systemctl start localdisplay');
+	if (hasLocalDisplaySupport()) {
+		sysCmd('systemctl start localdisplay');
+	}
 }
 function stopLocalDisplay() {
-	sysCmd('systemctl stop localdisplay');
+	if (file_exists('/lib/systemd/system/localdisplay.service')) {
+		sysCmd('systemctl stop localdisplay');
+	}
 }
 
 // Peppy display
 function createPeppyFifoPipes () {
+	if (!hasPeppySupport()) {
+		return;
+	}
 	$pipeMeter = "/tmp/peppymeter";
 	$pipeSpectrum = "/tmp/peppyspectrum";
 	sysCmd('mkfifo ' . $pipeMeter . ' ' . $pipeSpectrum);
@@ -23,10 +30,14 @@ function createPeppyFifoPipes () {
 	sysCmd('chmod 0666 ' . $pipeMeter . ' ' . $pipeSpectrum);
 }
 function hidePeppyConf() {
-	sysCmd('mv ' . ALSA_PLUGIN_PATH . '/peppy.conf ' .ALSA_PLUGIN_PATH . '/peppy.conf.hide');
+	if (hasPeppySupport() && file_exists(ALSA_PLUGIN_PATH . '/peppy.conf')) {
+		sysCmd('mv ' . ALSA_PLUGIN_PATH . '/peppy.conf ' .ALSA_PLUGIN_PATH . '/peppy.conf.hide');
+	}
 }
 function unhidePeppyConf() {
-	sysCmd('mv ' . ALSA_PLUGIN_PATH . '/peppy.conf.hide ' .ALSA_PLUGIN_PATH . '/peppy.conf');
+	if (hasPeppySupport() && file_exists(ALSA_PLUGIN_PATH . '/peppy.conf.hide')) {
+		sysCmd('mv ' . ALSA_PLUGIN_PATH . '/peppy.conf.hide ' .ALSA_PLUGIN_PATH . '/peppy.conf');
+	}
 }
 function restartMpdAndRenderers($resetAlsaCtl) {
 	// Restart MPD
@@ -165,10 +176,15 @@ function startLcdUpdater() {
 
 // GPIO button handler
 function startGpioBtnHandler() {
-	sysCmd('/var/www/daemon/gpio_buttons.py ' . GPIOBUTTONS_SLEEP . ' > /dev/null &');
+	if (hasGpioSupport()) {
+		sysCmd('/var/www/daemon/gpio_buttons.py ' . GPIOBUTTONS_SLEEP . ' > /dev/null &');
+	}
 }
 
 function setScreenBlankTimeout($timeoutValue) {
+	if (!file_exists($_SESSION['home_dir'] . '/.xinitrc')) {
+		return;
+	}
 	$timeoutValueSsav = $timeoutValue == 'off' ? 'off' : $timeoutValue . ' 0';
 	$timeoutValueDpms = $timeoutValue == 'off' ? '0' : $timeoutValue;
 	sysCmd("sed -i 's/xset s.*/xset s " . $timeoutValueSsav . "/' " . $_SESSION['home_dir'] . '/.xinitrc');
@@ -176,6 +192,9 @@ function setScreenBlankTimeout($timeoutValue) {
 }
 
 function cecControl($cecCmd) {
+	if (!hasLocalDisplaySupport()) {
+		return;
+	}
 	$cecPhysicalAddress = trim(sysCmd('cec-ctl --skip-info --physical-address')[0]);
 	$cecVersion = $_SESSION['hdmi_cec_ver'] == '1.4' ? '--cec-version-1.4' : '';
 	sysCmd('cec-ctl --skip-info --to 0 --active-source phys-addr=' . $cecPhysicalAddress);

@@ -254,6 +254,57 @@ function sysCmdStr($cmd) {
 	return shell_exec('sudo LC_ALL=C ' . $cmd);
 }
 
+function fileReadTrimmed($path) {
+	if (!file_exists($path) || !is_readable($path)) {
+		return '';
+	}
+
+	return trim(file_get_contents($path));
+}
+
+function isRaspberryPi() {
+	static $isPi = null;
+
+	if ($isPi !== null) {
+		return $isPi;
+	}
+
+	$model = fileReadTrimmed('/sys/firmware/devicetree/base/model');
+	if ($model === '') {
+		$model = fileReadTrimmed('/proc/device-tree/model');
+	}
+
+	$isPi = stripos($model, 'Raspberry Pi') !== false;
+	return $isPi;
+}
+
+function isArmbian() {
+	static $isArmbian = null;
+
+	if ($isArmbian !== null) {
+		return $isArmbian;
+	}
+
+	$isArmbian = file_exists('/etc/armbian-release');
+	return $isArmbian;
+}
+
+function supportsPiBootConfig() {
+	return isRaspberryPi() && file_exists(BOOT_CONFIG_TXT);
+}
+
+function hasLocalDisplaySupport() {
+	return file_exists('/usr/bin/xinit') && (file_exists('/usr/bin/chromium') || file_exists('/usr/bin/chromium-browser'));
+}
+
+function hasPeppySupport() {
+	return false;
+}
+
+function hasGpioSupport() {
+	return isRaspberryPi();
+}
+
 // Get major version (series) SS in 'rSSNN'
 function getMoodeSeries() {
 	return substr(getMoodeRel(), 1, 2);
@@ -562,6 +613,10 @@ function getPkgId () {
 //----------------------------------------------------------------------------//
 
 function chkBootConfigTxt() {
+	if (!supportsPiBootConfig()) {
+		return 'Not applicable';
+	}
+
 	$lines = file(BOOT_CONFIG_TXT, FILE_IGNORE_NEW_LINES);
 	$headerCount = 0;
 	if (str_contains($lines[1], CFG_MAIN_FILE_HEADER)) {
@@ -599,6 +654,10 @@ function chkBootConfigTxt() {
 }
 
 function updBootConfigTxt($action, $value) {
+	if (!supportsPiBootConfig()) {
+		return;
+	}
+
 	switch ($action) {
 		case 'upd_audio_overlay':
 			// $value: #dtoverlay=none or dtoverlay=actual_overlay
@@ -684,6 +743,25 @@ function formatFanTemp0Params($params) {
 //----------------------------------------------------------------------------//
 
 function updDSIScnBrightness($screenType, $brightnessValue) {
+	if (!supportsPiBootConfig()) {
+		return;
+	}
+
 	// Write brightness to i2c bus 10 device 0045 (both Touch1 and Touch2 use this)
 	sysCmd('/bin/su -c "echo '. $brightnessValue . ' > /sys/class/backlight/10-0045/brightness"');
+}
+
+function getDefaultAudioDeviceName() {
+	if (isRaspberryPi()) {
+		return PI_HDMI1;
+	}
+
+	$deviceNames = getAlsaDeviceNames();
+	foreach ($deviceNames as $deviceName) {
+		if ($deviceName != ALSA_EMPTY_CARD && $deviceName != ALSA_DUMMY_DEVICE && $deviceName != ALSA_LOOPBACK_DEVICE) {
+			return $deviceName;
+		}
+	}
+
+	return GENERIC_HDMI;
 }

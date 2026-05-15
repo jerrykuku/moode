@@ -5,9 +5,9 @@ Requires=network-online.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/plexamp
-ExecStart=/usr/bin/node /home/pi/plexamp/js/index.js
+User=%i
+WorkingDirectory=/home/%i/plexamp
+ExecStart=/usr/bin/node /home/%i/plexamp/js/index.js
 Restart=on-failure
 
 [Install]

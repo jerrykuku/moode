@@ -160,7 +160,11 @@ def main():
         #cmd = "vcgencmd otp_dump | awk -F: '/^30:/{print substr($2,3)}'"
         # Alternate command for obtaining the revision code.
         cmd = "cat /proc/cpuinfo | awk -F': ' '/Revision/ {print $2}'"
-        code = int("0x" + subprocess.run(cmd, shell=True, text=True, capture_output=True).stdout.rstrip(), 16)
+        revision = subprocess.run(cmd, shell=True, text=True, capture_output=True).stdout.rstrip()
+        if not revision:
+            print("0x0\tGeneric\t1.0\tUnknown\tUnknown\tUnknown")
+            return
+        code = int("0x" + revision, 16)
 
     rev_info = decode_new_style_code(code)
 

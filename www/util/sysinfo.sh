@@ -12,9 +12,9 @@ SYSTEM_PARAMETERS() {
 	echo -e "\n\c"
 	echo -e "H A R D W A R E   A N D   O S"
 	echo -e "\nmoOde release\t\t= $moode_rel\c"
-	echo -e "\nRaspiOS\t\t\t= $RASPIOS_VER\c"
+	echo -e "\nOS\t\t\t= $RASPIOS_VER\c"
 	echo -e "\nLinux kernel\t\t= $KERNEL_VER\c"
-	echo -e "\nPi model\t\t= $HDWRREV\c"
+	echo -e "\nHardware model\t\t= $HDWRREV\c"
 	echo -e "\nArchitecture\t\t= $ARCH\c"
 	echo -e "\nHome directory\t\t= /home/$HOME_DIR\c"
 	echo -e "\nSystem uptime\t\t= $UPTIME\c"
@@ -473,12 +473,37 @@ DEV_ROOTFS_SIZE=3670016000
 
 HOSTNAME=`uname -n`
 HDWRREV=$(moodeutl -d -gv hdwrrev)
-RASPIOS_VER=`/var/www/util/sysutil.sh "get-osinfo" | awk '{print $2" " $3" " $4}'`
-KERNEL_VER=`/var/www/util/sysutil.sh "get-osinfo" | awk '{print $7" " $8}'`
-SOC=`cat /proc/device-tree/compatible | tr '\0' ' ' | awk -F, '{print $NF}'`
+if [ -r /sys/class/dmi/id/board_vendor ] && [ -r /sys/class/dmi/id/board_name ]; then
+	DMI_BOARD_VENDOR=$(tr -d '\n' </sys/class/dmi/id/board_vendor)
+	DMI_BOARD_NAME=$(tr -d '\n' </sys/class/dmi/id/board_name)
+	if [ -n "$DMI_BOARD_VENDOR" ] && [ -n "$DMI_BOARD_NAME" ] && [ "$DMI_BOARD_NAME" != "Default string" ]; then
+		HDWRREV="$DMI_BOARD_VENDOR $DMI_BOARD_NAME"
+	fi
+fi
+if [ "$HDWRREV" = "" ] || [ "$HDWRREV" = "Unknown" ]; then
+	if [ -r /sys/class/dmi/id/sys_vendor ] && [ -r /sys/class/dmi/id/product_name ]; then
+		DMI_SYS_VENDOR=$(tr -d '\n' </sys/class/dmi/id/sys_vendor)
+		DMI_PRODUCT_NAME=$(tr -d '\n' </sys/class/dmi/id/product_name)
+		if [ -n "$DMI_SYS_VENDOR" ] && [ -n "$DMI_PRODUCT_NAME" ] && [ "$DMI_PRODUCT_NAME" != "Default string" ]; then
+			HDWRREV="$DMI_SYS_VENDOR $DMI_PRODUCT_NAME"
+		fi
+	fi
+fi
+if [ -r /etc/os-release ]; then
+	OS_PRETTY=$(awk -F= '/^PRETTY_NAME=/{gsub(/^"|"$/, "", $2); print $2}' /etc/os-release)
+	RASPIOS_VER=${OS_PRETTY:-Unknown}
+else
+	RASPIOS_VER="Unknown"
+fi
+KERNEL_VER="$(uname -r) ($(getconf LONG_BIT)-bit)"
+if [ -r /proc/device-tree/compatible ]; then
+	SOC=$(tr '\0' ' ' </proc/device-tree/compatible | awk -F, '{print $NF}')
+else
+	SOC="Unknown"
+fi
 CORES=`grep -c ^processor /proc/cpuinfo`
-[ $(uname -m) = "aarch64" ] && ARCH="aarch64 (64-bit)" || ARCH="armhf (32-bit)"
-HOME_DIR=$(ls /home/)
+ARCH="$(uname -m) ($(getconf LONG_BIT)-bit)"
+HOME_DIR=$(ls /home/ | head -n 1)
 # Similar to moodeutl
 MEM_TOTAL=$(grep MemTotal /proc/meminfo | awk '{print $2}')
 MEM_AVAIL=$(grep MemAvailable /proc/meminfo | awk '{print $2}')
@@ -503,7 +528,16 @@ else
 	CPUGOV="NA - disabled in kernel"
 fi
 
-ETH0IP="$(ip addr list eth0 2>&1 | grep "inet " |cut -d' ' -f6|cut -d/ -f1)"
+# Detect active wired interface name (not lo/wlan/apd), prefer one with IPv4
+ETH_IFACE=$(ip -o -4 addr show 2>/dev/null | awk '{print $2}' | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)$' | head -n 1)
+if [ -z "$ETH_IFACE" ]; then
+	ETH_IFACE=$(ip -o link show up 2>/dev/null | awk -F': ' '{print $2}' | cut -d'@' -f1 | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)$' | head -n 1)
+fi
+if [ -z "$ETH_IFACE" ]; then
+	ETH_IFACE=$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d'@' -f1 | grep -Ev '^(lo|wlan[0-9]+|wl|apd[0-9]+)$' | head -n 1)
+fi
+
+ETH0IP="$(ip addr list "$ETH_IFACE" 2>/dev/null | grep "inet " |cut -d' ' -f6|cut -d/ -f1)"
 WLAN0IP="$(ip addr list wlan0 2>&1 | grep "inet " |cut -d' ' -f6|cut -d/ -f1)"
 if [ "$ETH0IP" = "" ]; then
 	ETH0IP="unassigned"
@@ -511,7 +545,7 @@ fi
 if [ "$WLAN0IP" = "" ]; then
 	WLAN0IP="unassigned"
 fi
-ETH0MAC="$(ip addr list eth0 2>&1 | grep "ether " |cut -d' ' -f6|cut -d/ -f1)"
+ETH0MAC="$(ip addr list "$ETH_IFACE" 2>/dev/null | grep "ether " |cut -d' ' -f6|cut -d/ -f1)"
 WLAN0MAC="$(ip addr list wlan0 2>&1 | grep "ether " |cut -d' ' -f6|cut -d/ -f1)"
 if [ "$ETH0MAC" = "" ]; then
 	ETH0MAC="no adapter"
@@ -523,19 +557,35 @@ fi
 TMP=$(moodeutl -d -gv nginx_https_only)
 [[ "$TMP" = "1" ]] && HTTPS_MODE="On" || HTTPS_MODE="Off"
 
-ROOTSIZE=$(lsblk -n -o FSSIZE /dev/disk/by-label/rootfs | awk '{print $1}')
-ROOTUSED=$(lsblk -n -o FSUSED /dev/disk/by-label/rootfs | awk '{print $1}')
-ROOTAVAIL=$(lsblk -n -o FSAVAIL /dev/disk/by-label/rootfs | awk '{print $1}')
+ROOT_DEV="/dev/disk/by-label/rootfs"
+if [ -e "$ROOT_DEV" ] && [ -b "$ROOT_DEV" ]; then
+	ROOTSIZE=$(lsblk -n -o FSSIZE "$ROOT_DEV" 2>/dev/null | awk '{print $1}')
+	ROOTUSED=$(lsblk -n -o FSUSED "$ROOT_DEV" 2>/dev/null | awk '{print $1}')
+	ROOTAVAIL=$(lsblk -n -o FSAVAIL "$ROOT_DEV" 2>/dev/null | awk '{print $1}')
+else
+	ROOTSIZE=$(df -B1 / | awk 'NR==2 {print $2}')
+	ROOTUSED=$(df -B1 / | awk 'NR==2 {print $3}')
+	ROOTAVAIL=$(df -B1 / | awk 'NR==2 {print $4}')
+fi
 
 HDMI="On"
 
 NOW=$(date +"%Y-%m-%d %T")
 UPTIME="$(uptime -p)"
 
-[[ $(cat /proc/cpuinfo | grep 'Revision' | cut -f 2 -d " ") == 2* ]] && WARRANTY=void || WARRANTY=OK
+REVISION=$(awk '/^Revision/ {print $3; exit}' /proc/cpuinfo 2>/dev/null)
+[[ "$REVISION" == 2* ]] && WARRANTY=void || WARRANTY=OK
 
-TEMP=`awk '{printf "%3.1f\302\260C\n", $1/1000}' /sys/class/thermal/thermal_zone0/temp`
-THROTTLED_BITMASK=`vcgencmd get_throttled | cut -d"=" -f2`
+if [ -r /sys/class/thermal/thermal_zone0/temp ]; then
+	TEMP=$(awk '{printf "%3.1f\302\260C\n", $1/1000}' /sys/class/thermal/thermal_zone0/temp)
+else
+	TEMP="N/A"
+fi
+if command -v vcgencmd >/dev/null 2>&1; then
+	THROTTLED_BITMASK=$(vcgencmd get_throttled 2>/dev/null | cut -d"=" -f2)
+else
+	THROTTLED_BITMASK="0x0"
+fi
 THROTTLED_TEXT=""
 if [[ $THROTTLED_BITMASK == "0x0" ]]; then THROTTLED_TEXT="No throttling has occurred"; fi
 if (( ($THROTTLED_BITMASK & 0x1) )); then THROTTLED_TEXT="Under-voltage detected, "; fi
@@ -550,7 +600,13 @@ THROTTLED_TEXT=${THROTTLED_TEXT%, }
 PHPVER=$(php -v 2>&1 | awk -F "-" 'NR==1{ print $1 }' | cut -f 2 -d " ")
 NGINXVER=$(nginx -v 2>&1 | awk '{ print  $3 }' | cut -c7-)
 SQLITEVER=$(sqlite3 -version | awk '{ print  $1 }')
-PYTHON_VER=$(python --version | awk '{ print  $2 }')
+if command -v python >/dev/null 2>&1; then
+	PYTHON_VER=$(python --version 2>&1 | awk '{ print $2 }')
+elif command -v python3 >/dev/null 2>&1; then
+	PYTHON_VER=$(python3 --version 2>&1 | awk '{ print $2 }')
+else
+	PYTHON_VER="Not installed"
+fi
 PYTHON_LGPIO_VER=$(dpkg -s python3-lgpio 2>&1| grep Version| sed -r 's/^Version[:] (.*)-.*$/\1/')
 PYTHON_PYGAME_VER=$(dpkg -s python3-pygame 2>&1| grep Version| sed -r 's/^Version[:] (.*)-.*$/\1/')
 which node
@@ -976,7 +1032,9 @@ test -f /proc/config.gz && {
 } || {
 	HZ="No /proc/config.gz"
 }
-rmmod configs
+if lsmod | awk '{print $1}' | grep -qx configs; then
+	rmmod configs
+fi
 
 if [[ "$1" = "html" ]]; then
 	micro_symbol="&micro;s"

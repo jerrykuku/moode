@@ -19,10 +19,11 @@ function cfgI2SDevice($caller = '') {
 		updBootConfigTxt('upd_audio_overlay', '#dtoverlay=none');
 		updBootConfigTxt('upd_force_eeprom_read', '#');
 		if ($caller != 'autocfg') {
-			// Reset to Pi HDMI 1 when called from WebUI
-			$cardNum = getAlsaCardNumForDevice(PI_HDMI1);
+			// Reset to the default audio device when called from WebUI
+			$defaultDevice = getDefaultAudioDeviceName();
+			$cardNum = getAlsaCardNumForDevice($defaultDevice);
 			phpSession('write', 'cardnum', $cardNum);
-			phpSession('write', 'adevname', PI_HDMI1);
+			phpSession('write', 'adevname', $defaultDevice);
 			phpSession('write', 'mpdmixer', 'software');
 			sqlUpdate('cfg_mpd', $dbh, 'device', $cardNum);
 			sqlUpdate('cfg_mpd', $dbh, 'mixer_type', 'software');
@@ -63,7 +64,7 @@ function isI2SDevice($deviceName) {
 }
 
 function isHDMIDevice($deviceName) {
-	return ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2);
+	return ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2 || $deviceName == GENERIC_HDMI);
 }
 
 function isUSBDevice($cardNum) {
@@ -79,7 +80,7 @@ function getAudioOutputIface($cardNum) {
 		$outputIface = AO_I2S;
 	} else if ($deviceName == PI_HEADPHONE) {
 		$outputIface = AO_HEADPHONE;
-	} else if ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2) {
+	} else if ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2 || $deviceName == GENERIC_HDMI) {
 		$outputIface = AO_HDMI;
 	} else {
 		$outputIface = AO_USB;
@@ -93,7 +94,9 @@ function getAlsaIEC958Device() {
 	$piModel = substr($_SESSION['hdwrrev'], 3, 1);
 	$piName = $_SESSION['hdwrrev'];
 
-	if ($piModel < '4' || str_contains($piName, 'Pi-Zero 2')) {
+	if (!isRaspberryPi()) {
+		$device = ALSA_IEC958_DEVICE;
+	} else if ($piModel < '4' || str_contains($piName, 'Pi-Zero 2')) {
 		// Only 1 HDMI port, omit the card number
 		$device = ALSA_IEC958_DEVICE;
 	} else {

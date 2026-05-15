@@ -14,6 +14,11 @@ phpSession('open');
 
 chkVariables($_POST);
 
+$platformHasLocalDisplay = hasLocalDisplaySupport();
+$platformHasPeppy = hasPeppySupport();
+$platformHasGpio = hasGpioSupport();
+$platformHasPiDisplayStack = isRaspberryPi();
+
 // ATTACHED DISPLAYS
 
 // moOde WebUI
@@ -289,7 +294,7 @@ $_default_webui_display_url = DEFAULT_WEBUI_DISPLAY_URL;
 
 // moOde WebUI
 
-if ($_SESSION['feat_bitmask'] & FEAT_LOCALDISPLAY) {
+if (($_SESSION['feat_bitmask'] & FEAT_LOCALDISPLAY) && $platformHasLocalDisplay) {
 	$_feat_localdisplay = '';
 	if ($_SESSION['local_display'] == '1') {
 		$_webui_ctl_disable = '';
@@ -297,7 +302,7 @@ if ($_SESSION['feat_bitmask'] & FEAT_LOCALDISPLAY) {
         $_screen_res_local_display = '<span class="config-help-static">'
 			. sysCmd('DISPLAY=:0 xrandr --query | grep " connected" | cut -d" " -f1')[0]
 			. ' / '
-			. sysCmd("kmsprint | awk '$1 == \"FB\" {print $3}' | awk -F\"x\" '{print $1\"x\"$2}'")[0]
+			. (!empty(trim(shell_exec('command -v kmsprint 2>/dev/null'))) ? sysCmd("kmsprint | awk '$1 == \"FB\" {print $3}' | awk -F\"x\" '{print $1\"x\"$2}'")[0] : 'Unknown')
             . '<a aria-label="Refresh" href="per-config.php"><i class="fa-solid fa-sharp fa-redo dx"></i></a>'
             . '</span>';
 	} else {
@@ -323,7 +328,7 @@ if ($_SESSION['feat_bitmask'] & FEAT_LOCALDISPLAY) {
 
 // PeppyMeter
 
-if ($_SESSION['feat_bitmask'] & FEAT_PEPPYDISPLAY) {
+if (($_SESSION['feat_bitmask'] & FEAT_PEPPYDISPLAY) && $platformHasPeppy) {
 	$_feat_peppydisplay = '';
 	if ($_SESSION['peppy_display'] == '1') {
 		$_peppy_ctl_disable = '';
@@ -332,7 +337,7 @@ if ($_SESSION['feat_bitmask'] & FEAT_PEPPYDISPLAY) {
         $_screen_res_peppy_display = '<span class="config-help-static">'
 			. sysCmd('DISPLAY=:0 xrandr --query | grep " connected" | cut -d" " -f1')[0]
 			. ' / '
-            . sysCmd("kmsprint | awk '$1 == \"FB\" {print $3}' | awk -F\"x\" '{print $1\"x\"$2}'")[0]
+            . (!empty(trim(shell_exec('command -v kmsprint 2>/dev/null'))) ? sysCmd("kmsprint | awk '$1 == \"FB\" {print $3}' | awk -F\"x\" '{print $1\"x\"$2}'")[0] : 'Unknown')
             . '<a aria-label="Refresh" href="per-config.php"><i class="fa-solid fa-sharp fa-redo dx"></i></a>'
             . '</span>';
 	} else {
@@ -406,21 +411,21 @@ $_select['hdmi_cec_ver'] .= "<option value=\"2.0\" " . (($_SESSION['hdmi_cec_ver
 $_select['hdmi_cec_ver'] .= "<option value=\"1.4\" " . (($_SESSION['hdmi_cec_ver'] == '1.4') ? "selected" : "") . ">1.4 (Compatibility)</option>\n";
 
 $piModel = substr($_SESSION['hdwrrev'], 3, 1);
-$_hdmi_4kp60_btn_disable = $piModel == '4' ? '' : 'disabled';
+$_hdmi_4kp60_btn_disable = $platformHasPiDisplayStack && $piModel == '4' ? '' : 'disabled';
 $autoClick = " onchange=\"autoClick('#btn-set-hdmi-enable-4kp60');\" " . $_hdmi_4kp60_btn_disable;
 $_select['hdmi_enable_4kp60_on']  .= "<input type=\"radio\" name=\"hdmi_enable_4kp60\" id=\"toggle-hdmi-enable-4kp60-1\" value=\"on\" " . (($_SESSION['hdmi_enable_4kp60'] == 'on') ? "checked=\"checked\"" : "") . $autoClick . ">\n";
 $_select['hdmi_enable_4kp60_off'] .= "<input type=\"radio\" name=\"hdmi_enable_4kp60\" id=\"toggle-hdmi-enable-4kp60-2\" value=\"off\" " . (($_SESSION['hdmi_enable_4kp60'] == 'off') ? "checked=\"checked\"" : "") . $autoClick . ">\n";
 
 // DSI displays (Pi Touch1/Touch2)
 
-$_dsi_ctl_disable = $_SESSION['dsi_scn_type'] == 'none' ? 'disabled' : '';
+$_dsi_ctl_disable = !$platformHasPiDisplayStack || $_SESSION['dsi_scn_type'] == 'none' ? 'disabled' : '';
 // NOTE: The option 'none' is used in xinitrc to determine whether HDMI or DSI configuration is used
 $_select['dsi_scn_type'] .= "<option value=\"none\" " . (($_SESSION['dsi_scn_type'] == 'none') ? "selected" : "") . ">None</option>\n";
 $_select['dsi_scn_type'] .= "<option value=\"1\" " . (($_SESSION['dsi_scn_type'] == '1') ? "selected" : "") . ">Pi Touch 1</option>\n";
 $_select['dsi_scn_type'] .= "<option value=\"2\" " . (($_SESSION['dsi_scn_type'] == '2') ? "selected" : "") . ">Pi Touch 2</option>\n";
 $_select['dsi_scn_type'] .= "<option value=\"other\" " . (($_SESSION['dsi_scn_type'] == 'other') ? "selected" : "") . ">Other</option>\n";
 
-if ($piModel == '5') {
+if ($platformHasPiDisplayStack && $piModel == '5') {
 	$_select['dsi_port'] .= "<option value=\"1\" " . (($_SESSION['dsi_port'] == '1') ? "selected" : "") . ">DSI-1-1</option>\n";
 	$_select['dsi_port'] .= "<option value=\"2\" " . (($_SESSION['dsi_port'] == '2') ? "selected" : "") . ">DSI-1-2</option>\n";
 } else {
@@ -464,7 +469,7 @@ $_select['rotenc_params'] = $_SESSION['rotenc_params'];
 // OTHER PERIPHERALS
 
 // GPIO buttons
-if ($_SESSION['feat_bitmask'] & FEAT_GPIO) {
+if (($_SESSION['feat_bitmask'] & FEAT_GPIO) && $platformHasGpio) {
 	$_feat_gpio = '';
 	$autoClick = " onchange=\"autoClick('#btn-set-gpio-svc');\"";
 	$_select['gpio_svc_on']  .= "<input type=\"radio\" name=\"gpio_svc\" id=\"toggle-gpio-svc-1\" value=\"1\" " . (($_SESSION['gpio_svc'] == 1) ? "checked=\"checked\"" : "") . $autoClick . ">\n";

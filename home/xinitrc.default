@@ -15,23 +15,37 @@ DSI_SCN_TYPE=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='dsi_scn_ty
 DSI_PORT=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='dsi_port'")
 DSI_SCN_ROTATE=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='dsi_scn_rotate'")
 PI_MODEL=$(/var/www/util/pirev.py | awk -F"\t" '{print $2}' | cut -c 1)
+IS_PI=0
+[ -f /sys/firmware/devicetree/base/model ] && grep -qa "Raspberry Pi" /sys/firmware/devicetree/base/model && IS_PI=1
 
-# Get screen res (use W,H for chromium)
-fgrep "#dtoverlay=vc4-kms-v3d" /boot/firmware/config.txt
-if [ $? -ne 0 ]; then
-	if [ $DSI_SCN_TYPE = 'none' ]; then
-		# HDMI screen
-	    SCREEN_RES=$(kmsprint | awk '$1 == "FB" {print $3}' | awk -F"x" '{print $1","$2}')
-	else
-		# DSI screen
-		SCREEN_RES=$(kmsprint --modes | awk '$1 == "0" {print $2}' | cut -d"@" -f1 | awk -F"x" '{print $1","$2}')
+get_screen_res() {
+	if command -v xrandr >/dev/null 2>&1; then
+		RES=$(DISPLAY=:0 xrandr --current 2>/dev/null | awk '/ connected/ && match($0, /[0-9]+x[0-9]+\+[0-9]+\+[0-9]+/) {print substr($0, RSTART, RLENGTH)}' | head -n1 | cut -d+ -f1 | tr 'x' ',')
+		[ -n "$RES" ] && echo "$RES" && return
 	fi
-else
-    SCREEN_RES=$(fbset -s | awk '$1 == "geometry" {print $2","$3}')
-fi
+
+	if command -v kmsprint >/dev/null 2>&1; then
+		RES=$(kmsprint 2>/dev/null | awk '$1 == "FB" {print $3; exit}' | tr 'x' ',')
+		[ -n "$RES" ] && echo "$RES" && return
+	fi
+
+	if command -v fbset >/dev/null 2>&1; then
+		RES=$(fbset -s 2>/dev/null | awk '$1 == "geometry" {print $2","$3; exit}')
+		[ -n "$RES" ] && echo "$RES" && return
+	fi
+
+	echo "1920,1080"
+}
+
+SCREEN_RES=$(get_screen_res)
 
 # Set screen rotation
-if [ $DSI_SCN_TYPE = 'none' ]; then
+if [ "$IS_PI" -eq 0 ]; then
+	if [ "$HDMI_SCN_ORIENT" = "portrait" ]; then
+		SCREEN_RES=$(echo $SCREEN_RES | awk -F"," '{print $2","$1}')
+		DISPLAY=:0 xrandr --output HDMI-1 --rotate left >/dev/null 2>&1
+	fi
+elif [ $DSI_SCN_TYPE = 'none' ]; then
 	# HDMI screens (default is landscape)
     if [ $HDMI_SCN_ORIENT = "portrait" ]; then
         SCREEN_RES=$(echo $SCREEN_RES | awk -F"," '{print $2","$1}')
@@ -65,7 +79,7 @@ PEPPY_TYPE=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='peppy_displa
 # Launch Touch screen monitor
 TOUCHMON_SVC=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='touchmon_svc'")
 TOUCHMON_TIMEOUT=$(moodeutl -q "SELECT value FROM cfg_system WHERE param='touchmon_timeout'")
-if [ $TOUCHMON_SVC = "1" ]; then
+if [ $TOUCHMON_SVC = "1" ] && [ "$IS_PI" -eq 1 ]; then
 	/var/www/daemon/touchmon.php $TOUCHMON_TIMEOUT &
 fi
 
@@ -74,7 +88,8 @@ if [ $WEBUI_SHOW = "1" ]; then
 	# Clear browser cache
 	$(/var/www/util/sysutil.sh clearbrcache)
 	# Launch chromium browser
-	chromium \
+	CHROMIUM_BIN=$(command -v chromium || command -v chromium-browser)
+	"$CHROMIUM_BIN" \
 	--app="http://localhost/" \
 	--window-size="$SCREEN_RES" \
 	--window-position="0,0" \
@@ -83,7 +98,7 @@ if [ $WEBUI_SHOW = "1" ]; then
 	--disable-infobars \
 	--disable-session-crashed-bubble \
 	--kiosk
-elif [ $PEPPY_SHOW = "1" ]; then
+elif [ $PEPPY_SHOW = "1" ] && [ "$IS_PI" -eq 1 ]; then
 	if [ $PEPPY_TYPE = 'meter' ]; then
 		cd /opt/peppymeter && python3 peppymeter.py
 	else

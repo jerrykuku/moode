@@ -44,8 +44,8 @@ function getAlsaMixerName($deviceName) {
 			}
 		}
 	} else {
-		// Pi HDMI 1/2, Headphone jack or USB devices
-		if ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2) {
+		// HDMI, Headphone jack or USB devices
+		if ($deviceName == PI_HDMI1 || $deviceName == PI_HDMI2 || $deviceName == GENERIC_HDMI) {
 			// No need to query since the HDMI port may not be connected
 			$mixerName = 'PCM';
 		} else if ($deviceName == TRX_SENDER_NAME) {
@@ -109,7 +109,8 @@ function updAlsaVolume($mixerName) {
 function getAlsaCardIDs() {
 	$cardIDs = array();
 	for ($i = 0; $i < ALSA_MAX_CARDS; $i++) {
-		$cardID = trim(file_get_contents('/proc/asound/card' . $i . '/id'));
+		$cardIdPath = '/proc/asound/card' . $i . '/id';
+		$cardID = file_exists($cardIdPath) ? trim(file_get_contents($cardIdPath)) : '';
 		$cardIDs[$i] = empty($cardID) ? ALSA_EMPTY_CARD : $cardID;
 	}
 	//workerLog('getAlsaCardIDs(): ' . print_r($cards, true));
@@ -122,8 +123,10 @@ function getAlsaDeviceNames() {
 	$dbh = sqlConnect();
 	$deviceNames = array();
 	for ($i = 0; $i < ALSA_MAX_CARDS; $i++) {
-		$cardID = trim(file_get_contents('/proc/asound/card' . $i . '/id'));
-		$aplayDeviceName = trim(sysCmd("aplay -l | awk -F'[' '/card " . $i . "/{print $2}' | cut -d']' -f1")[0]);
+		$cardIdPath = '/proc/asound/card' . $i . '/id';
+		$cardID = file_exists($cardIdPath) ? trim(file_get_contents($cardIdPath)) : '';
+		$aplayResult = sysCmd("aplay -l | awk -F'[' '/card " . $i . "/{print $2}' | cut -d']' -f1");
+		$aplayDeviceName = trim($aplayResult[0] ?? '');
 
 		if (empty($cardID)) {
 			$deviceNames[$i] = ALSA_EMPTY_CARD;

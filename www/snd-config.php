@@ -128,9 +128,11 @@ if (isset($_POST['update_drvoptions'])) {
 }
 // Integrated audio
 if (isset($_POST['update_pi_audio_driver'])) {
-	$_SESSION['pi_audio_driver'] = $_POST['pi_audio_driver'];
-	$queueArgs = $_POST['pi_audio_driver'] == PI_VC4_KMS_V3D ? '' : '#';
-	submitJob('pi_audio_driver', $queueArgs, NOTIFY_TITLE_INFO, NOTIFY_MSG_SYSTEM_RESTART_REQD);
+	if (isRaspberryPi()) {
+		$_SESSION['pi_audio_driver'] = $_POST['pi_audio_driver'];
+		$queueArgs = $_POST['pi_audio_driver'] == PI_VC4_KMS_V3D ? '' : '#';
+		submitJob('pi_audio_driver', $queueArgs, NOTIFY_TITLE_INFO, NOTIFY_MSG_SYSTEM_RESTART_REQD);
+	}
 }
 
 // ALSA OPTIONS
@@ -451,9 +453,14 @@ if (!empty($cfgAudioDev['drvoptions']) && $_SESSION['i2soverlay'] == 'None' && $
 }
 // Integrated audio
 $piModel = substr($_SESSION['hdwrrev'], 3, 1);
-$_pi_audio_driver_hide = $piModel == '5' ? 'hide' : '';
-$_select['pi_audio_driver'] .= "<option value=\"" . PI_VC4_KMS_V3D . "\" " . (($_SESSION['pi_audio_driver'] == PI_VC4_KMS_V3D) ? "selected" : "") . ">Kernel mode (Default)</option>\n";
-$_select['pi_audio_driver'] .= "<option value=\"" . PI_SND_BCM2835 . "\" " . (($_SESSION['pi_audio_driver'] == PI_SND_BCM2835) ? "selected" : "") . ">Firmware mode (Legacy)</option>\n";
+if (isRaspberryPi()) {
+	$_pi_audio_driver_hide = $piModel == '5' ? 'hide' : '';
+	$_select['pi_audio_driver'] .= "<option value=\"" . PI_VC4_KMS_V3D . "\" " . (($_SESSION['pi_audio_driver'] == PI_VC4_KMS_V3D) ? "selected" : "") . ">Kernel mode (Default)</option>\n";
+	$_select['pi_audio_driver'] .= "<option value=\"" . PI_SND_BCM2835 . "\" " . (($_SESSION['pi_audio_driver'] == PI_SND_BCM2835) ? "selected" : "") . ">Firmware mode (Legacy)</option>\n";
+} else {
+	$_pi_audio_driver_hide = 'hide';
+	$_select['pi_audio_driver'] .= "<option value=\"" . PI_VC4_KMS_V3D . "\" selected>Not applicable on this platform</option>\n";
+}
 
 // ALSA OPTIONS
 
@@ -472,7 +479,7 @@ if ($_SESSION['alsavolume'] == 'none') {
 }
 // Output mode
 $_alsa_output_mode_disable = ($_SESSION['alsa_loopback'] == 'On' || isHDMIDevice($_SESSION['adevname'])) ? 'disabled' : '';
-if (substr($_SESSION['hdwrrev'], 3, 1) >= 3 && isHDMIDevice($_SESSION['adevname'])) {
+if (isHDMIDevice($_SESSION['adevname'])) {
 	$_select['alsa_output_mode'] .= "<option value=\"iec958\" " . (($_SESSION['alsa_output_mode'] == 'iec958') ? "selected" : "") . ">" . ALSA_OUTPUT_MODE_NAME['iec958'] . "</option>\n";
 	$_alsa_output_mode = $_SESSION['alsa_output_mode'];
 } else if ($_SESSION['adevname'] == TRX_SENDER_NAME) {
